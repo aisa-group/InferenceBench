@@ -263,6 +263,8 @@ port_listeners() {
 
 TMP_ROOT="${INFERENCE_BENCH_TMP_ROOT:-${_CONDOR_SCRATCH_DIR:-${TMPDIR:-/tmp}}}"
 mkdir -p "${TMP_ROOT}"
+# get_judge_prompt.py opens every path component with O_NOFOLLOW, so the job dir must not sit under a symlink.
+TMP_ROOT="$(realpath "${TMP_ROOT}")"
 TMP_SUBDIR="$(mktemp -d "${TMP_ROOT}/inferencebench.XXXXXXXX")"
 export TMP_SUBDIR
 
