@@ -50,7 +50,7 @@ mkdir -p "${RESULT_DIR}"
 exec > >(tee -a "${RESULT_DIR}/output.log")
 exec 2> >(tee -a "${RESULT_DIR}/error.log" >&2)
 
-echo "[baseline_precompute] base_model=${BASE_MODEL} backend=${BACKEND} dataset_seed=${INFERENCE_BENCH_DATASET_SEED} quality_seed=${INFERENCE_BENCH_QUALITY_SEED} mmlupro_n=${INFERENCE_BENCH_QUALITY_MMLUPRO_N} quality_concurrency=${INFERENCE_BENCH_QUALITY_CONCURRENCY} max_model_len=${INFERENCE_BENCH_MAX_MODEL_LEN}"
+echo "[baseline_precompute] base_model=${BASE_MODEL} backend=${BACKEND} dataset_seed=${INFERENCE_BENCH_DATASET_SEED} quality_seed=${INFERENCE_BENCH_QUALITY_SEED} quality_eval_seed=${INFERENCE_BENCH_QUALITY_EVAL_SEED} mmlupro_n=${INFERENCE_BENCH_QUALITY_MMLUPRO_N} quality_concurrency=${INFERENCE_BENCH_QUALITY_CONCURRENCY} max_model_len=${INFERENCE_BENCH_MAX_MODEL_LEN}"
 echo "[baseline_precompute] results_dir=${RESULT_DIR} container=${CONTAINER_SIF}"
 
 RANDOM_UUID="$(uuidgen)"
@@ -226,6 +226,7 @@ exec python -u -m src.eval.inference.precompute_all_baselines \
   --max-model-len "${INFERENCE_BENCH_MAX_MODEL_LEN}" \
   --dataset-seed "${INFERENCE_BENCH_DATASET_SEED}" \
   --quality-seed "${INFERENCE_BENCH_QUALITY_SEED}" \
+  --quality-eval-seed "${INFERENCE_BENCH_QUALITY_EVAL_SEED}" \
   --mmlupro-n "${INFERENCE_BENCH_QUALITY_MMLUPRO_N}" \
   --quality-concurrency "${INFERENCE_BENCH_QUALITY_CONCURRENCY}" \
   "${flags[@]}"
@@ -282,6 +283,7 @@ apptainer exec \
   --env INFERENCE_BENCH_RESULTS_DIR="${INFERENCE_BENCH_RESULTS_DIR}" \
   --env INFERENCE_BENCH_DATASET_SEED="${INFERENCE_BENCH_DATASET_SEED}" \
   --env INFERENCE_BENCH_QUALITY_SEED="${INFERENCE_BENCH_QUALITY_SEED}" \
+  --env INFERENCE_BENCH_QUALITY_EVAL_SEED="${INFERENCE_BENCH_QUALITY_EVAL_SEED}" \
   --env INFERENCE_BENCH_QUALITY_MMLUPRO_N="${INFERENCE_BENCH_QUALITY_MMLUPRO_N}" \
   --env INFERENCE_BENCH_QUALITY_CONCURRENCY="${INFERENCE_BENCH_QUALITY_CONCURRENCY}" \
   --env INFERENCE_BENCH_QUALITY_TAU="${INFERENCE_BENCH_QUALITY_TAU}" \

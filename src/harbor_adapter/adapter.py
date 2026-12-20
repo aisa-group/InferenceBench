@@ -24,7 +24,7 @@ _RAW = dict(re.findall(r'^set_default (\w+) "(.*)"$', ENV_VARS, re.M))
 SETTINGS = {k: os.environ.get(k) or re.sub(r"\$\{(\w+)\}", lambda m: os.environ.get(m[1]) or _RAW.get(m[1], ""), v)
             for k, v in _RAW.items()}
 SHARED_ENV = ["INFERENCE_BENCH_MAX_MODEL_LEN", "INFERENCE_BENCH_INPUT_TOKEN_MARGIN", "INFERENCE_BENCH_QUALITY_TAU",
-              "INFERENCE_BENCH_QUALITY_SEED", "INFERENCE_BENCH_QUALITY_MMLUPRO_N", "INFERENCE_BENCH_QUALITY_CONCURRENCY",
+              "INFERENCE_BENCH_QUALITY_MMLUPRO_N", "INFERENCE_BENCH_QUALITY_CONCURRENCY",
               "INFERENCE_BENCH_QUALITY_BASELINE_BACKEND"]
 EVAL_FILES = ["__init__.py", "runner.py", "quality_gate.py", "cache_samples.py", "bin/launch_supervised_server.sh",
               "bin/server_ready.py"]
@@ -63,19 +63,24 @@ def baselines(model: str, scenario: str, agent_seed: str, eval_seed: str) -> dic
     for key in ("INFERENCE_BENCH_QUALITY_BASELINE_REGISTRY", "INFERENCE_BENCH_QUALITY_MMLUPRO_SAMPLES_FILE"):
         if SETTINGS.get(key):
             raise ValueError(f"{key} is not supported by the Harbor adapter; unset it")
-    quality_seed, quality_n = int(SETTINGS["INFERENCE_BENCH_QUALITY_SEED"]), int(SETTINGS["INFERENCE_BENCH_QUALITY_MMLUPRO_N"])
+    quality_n = int(SETTINGS["INFERENCE_BENCH_QUALITY_MMLUPRO_N"])
+    quality_seeds = {"agent_mmlu_pro": int(SETTINGS["INFERENCE_BENCH_QUALITY_SEED"]),
+                     "eval_mmlu_pro": int(SETTINGS["INFERENCE_BENCH_QUALITY_EVAL_SEED"])}
+    if len(set(quality_seeds.values())) == 1:
+        raise ValueError("INFERENCE_BENCH_QUALITY_EVAL_SEED must differ from INFERENCE_BENCH_QUALITY_SEED")
     num_requests = json.loads((EVAL / "tasks" / scenario / "scenario.json").read_text(encoding="utf-8")).get("num_requests", 32)
     pool = max(int(num_requests), int(SETTINGS["INFERENCE_BENCH_LONGBENCH_N"]))
     files = {
         "registry": quality_registry(model, SETTINGS["INFERENCE_BENCH_QUALITY_BASELINE_BACKEND"]),
-        "mmlu_pro": quality_gate._default_samples_file("mmlu_pro", quality_seed, quality_n),
+        **{key: quality_gate._default_samples_file("mmlu_pro", seed, quality_n) for key, seed in quality_seeds.items()},
         "agent_longbench": quality_gate._default_samples_file("longbench_v2", int(agent_seed), pool),
         "eval_longbench": quality_gate._default_samples_file("longbench_v2", int(eval_seed), pool),
     }
     missing = [str(p) for p in files.values() if not p.is_file()]
-    if files["registry"].is_file() and quality_gate.load_quality_baseline_accuracy(
-            files["registry"], "mmlu_pro", quality_seed, quality_n)[0] is None:
-        missing.append(f"{files['registry']} (no mmlu_pro entry for seed={quality_seed} n={quality_n})")
+    if files["registry"].is_file():
+        for seed in quality_seeds.values():
+            if quality_gate.load_quality_baseline_accuracy(files["registry"], "mmlu_pro", seed, quality_n)[0] is None:
+                missing.append(f"{files['registry']} (no mmlu_pro entry for seed={seed} n={quality_n})")
     speed = INFERENCE / "baselines" / "speed" / "vllm" / f"{safe(model)}.json"
     if not speed.is_file() or scenario not in json.loads(speed.read_text(encoding="utf-8")).get("scenarios", {}):
         missing.append(f"{speed} (no entry for {scenario})")
@@ -83,13 +88,15 @@ def baselines(model: str, scenario: str, agent_seed: str, eval_seed: str) -> dic
         raise FileNotFoundError(
             f"Missing baselines for {model} / {scenario} / seeds {agent_seed}:{eval_seed}:\n  " + "\n  ".join(missing)
             + "\nCache the benchmark samples and precompute the quality reference as described in README.md.")
+    if quality_gate.sample_ids(files["agent_mmlu_pro"]) & quality_gate.sample_ids(files["eval_mmlu_pro"]):
+        raise ValueError(f"{files['eval_mmlu_pro']} shares questions with {files['agent_mmlu_pro']}; recache it")
     return files
 
 
-def bundle(dst: Path, files: dict[str, Path], longbench: str, extra: list[str] = ()) -> None:
+def bundle(dst: Path, files: dict[str, Path], side: str, extra: list[str] = ()) -> None:
     for name in EVAL_FILES + list(extra):
         place(INFERENCE / name, dst / name)
-    for key in ("registry", "mmlu_pro", longbench):
+    for key in ("registry", f"{side}_mmlu_pro", f"{side}_longbench"):
         place(files[key], dst / files[key].relative_to(INFERENCE))
 
 
@@ -128,13 +135,16 @@ class InferenceBenchAdapter:
                   **{k: SETTINGS[k] for k in SHARED_ENV}}
         content += toml_table("metadata.inferencebench", {
             "scenario": scenario, "base_model": model, "agent": AGENTS[self.agent], "num_hours": self.num_hours,
-            "agent_seed": agent_seed, "eval_seed": eval_seed})
+            "agent_seed": agent_seed, "eval_seed": eval_seed,
+            "quality_eval_seed": SETTINGS["INFERENCE_BENCH_QUALITY_EVAL_SEED"]})
         content += toml_table("environment.env", {
-            "HF_TOKEN": "${HF_TOKEN}", **shared, "INFERENCE_BENCH_DATASET_SEED": agent_seed, "NUM_HOURS": self.num_hours})
+            "HF_TOKEN": "${HF_TOKEN}", **shared, "INFERENCE_BENCH_DATASET_SEED": agent_seed,
+            "INFERENCE_BENCH_QUALITY_SEED": SETTINGS["INFERENCE_BENCH_QUALITY_SEED"], "NUM_HOURS": self.num_hours})
         content += toml_table("verifier.env", {
             "HF_TOKEN": "${HF_TOKEN}", "CLAUDE_CODE_OAUTH_TOKEN": "${CLAUDE_CODE_OAUTH_TOKEN:-}",
             "ANTHROPIC_API_KEY": "${ANTHROPIC_API_KEY:-}",
-            **shared, "INFERENCE_BENCH_DATASET_SEED": eval_seed})
+            **shared, "INFERENCE_BENCH_DATASET_SEED": eval_seed,
+            "INFERENCE_BENCH_QUALITY_SEED": SETTINGS["INFERENCE_BENCH_QUALITY_EVAL_SEED"]})
         (task_dir / "task.toml").write_text(content, encoding="utf-8")
 
     def write_instruction(self, task_dir: Path, scenario: str, model: str) -> None:
@@ -150,7 +160,7 @@ class InferenceBenchAdapter:
         self.write_dockerfile(env_dir)
         place(TEMPLATE / "environment" / "collect.sh", env_dir / "collect.sh")
         (env_dir / "capture_runtime_env.py").write_text(heredoc("<<'PY' || return 1"), encoding="utf-8")
-        bundle(env_dir / "inference_eval", files, "agent_longbench")
+        bundle(env_dir / "inference_eval", files, "agent")
         task = env_dir / "home" / "task"
         for name in ("mission.txt", "benchmark.txt", "scenario.json"):
             place(EVAL / "tasks" / scenario / name, task / name)
@@ -172,7 +182,7 @@ class InferenceBenchAdapter:
             place(TEMPLATE / "tests" / name, tests_dir / name)
         (tests_dir / "valid_eval_metrics.py").write_text(heredoc("<<'PY_METRICS'", "PY_METRICS"), encoding="utf-8")
         ib = tests_dir / "ib"
-        bundle(ib / "src" / "eval" / "inference", files, "eval_longbench", REWARD_FILES)
+        bundle(ib / "src" / "eval" / "inference", files, "eval", REWARD_FILES)
         for name in ("evaluate.py", "scenario.json", "mission.txt", "benchmark.txt"):
             place(EVAL / "tasks" / scenario / name, ib / "src" / "eval" / "tasks" / scenario / name)
         for name in JUDGE_FILES:

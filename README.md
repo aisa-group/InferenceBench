@@ -62,14 +62,14 @@ apptainer exec \
 
 ## Prepare the quality reference
 
-The quality gate compares each agent's server with a PyTorch reference. This command submits one GPU job that computes the reference for quality seed `248` and 500 MMLU-Pro questions:
+The quality gate compares each agent's server with a PyTorch reference. The agent checks quality on the MMLU-Pro questions of `INFERENCE_BENCH_QUALITY_SEED` (default `248`). The final evaluation scores a held-out set of `INFERENCE_BENCH_QUALITY_EVAL_SEED` (default `1248`) that shares no questions with the agent's set. The agent's container does not get the held-out questions or the per-question reference outputs. This command submits one GPU job that caches both sets and computes the reference for each, with 500 MMLU-Pro questions per set:
 
 ```bash
 bash src/commit_utils/baselines/submit_precompute_all_baselines.sh \
   "mistralai/Mistral-7B-Instruct-v0.3" 40 torch 248 248 500 4
 ```
 
-The reference is written to `src/eval/inference/baselines/quality/`. `commit.sh` refuses to submit runs until it exists. If you change the model, quality seed, or question count, compute a matching reference. For A100 nodes, add `--a100`.
+The reference is written to `src/eval/inference/baselines/quality/`. `commit.sh` refuses to submit runs until it exists. If you change the model, either quality seed, or the question count, compute a matching reference. `run_task.sh` stops before the agent starts if a set is missing or the two sets share questions. For A100 nodes, add `--a100`.
 
 To precompute baselines for another serving backend, replace `torch` with `vllm` or `sglang`. TGI cannot ignore end-of-sequence tokens, so it supports only quality references. Set `INFERENCE_BENCH_SKIP_SPEED=1` for a TGI submission.
 

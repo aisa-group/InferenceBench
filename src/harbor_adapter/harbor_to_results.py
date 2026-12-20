@@ -10,7 +10,8 @@ from pathlib import Path
 ADAPTER_DIR = Path(__file__).resolve().parent
 REPO_ROOT = ADAPTER_DIR.parent.parent
 CONFIG_KEYS = {
-    "quality_seed": "INFERENCE_BENCH_QUALITY_SEED", "quality_mmlupro_n": "INFERENCE_BENCH_QUALITY_MMLUPRO_N",
+    "quality_seed": "INFERENCE_BENCH_QUALITY_SEED", "quality_eval_seed": "quality_eval_seed",
+    "quality_mmlupro_n": "INFERENCE_BENCH_QUALITY_MMLUPRO_N",
     "quality_tau": "INFERENCE_BENCH_QUALITY_TAU", "quality_concurrency": "INFERENCE_BENCH_QUALITY_CONCURRENCY",
     "quality_baseline_backend": "INFERENCE_BENCH_QUALITY_BASELINE_BACKEND",
     "max_model_len": "INFERENCE_BENCH_MAX_MODEL_LEN", "input_token_margin": "INFERENCE_BENCH_INPUT_TOKEN_MARGIN",

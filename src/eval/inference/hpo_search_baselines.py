@@ -719,6 +719,7 @@ class HpoRunner:
                 "scenario": self.args.scenario,
                 "seed_pair": [self.args.seed_dev, self.args.seed_eval],
                 "quality_seed": self.args.quality_seed,
+                "quality_eval_seed": self.args.quality_eval_seed,
                 "engine_version": detect_engine_version(self.args.engine),
                 "harness_commit": harness_commit(),
                 "search_space": self.space_raw,
@@ -873,7 +874,7 @@ class HpoRunner:
         final_dir = self.artifact_root / "final"
         final_dir.mkdir(parents=True, exist_ok=True)
         server_url, cmd, env = self._server_spec(best.config, self.args.seed_eval, skip_quality=False)
-        env["INFERENCE_BENCH_QUALITY_SEED"] = str(self.args.quality_seed)
+        env["INFERENCE_BENCH_QUALITY_SEED"] = str(self.args.quality_eval_seed)
         print(f"[hpo] final best_trial={best.trial_idx} config={best.config}", flush=True)
         try:
             with self._running_server(
@@ -1039,6 +1040,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed-dev", type=int, default=_env("HPO_BASELINE_SEED_DEV", int, 21))
     parser.add_argument("--seed-eval", type=int, default=_env("HPO_BASELINE_SEED_EVAL", int, 1337))
     parser.add_argument("--quality-seed", type=int, default=_env("HPO_BASELINE_QUALITY_SEED", int, _env("INFERENCE_BENCH_QUALITY_SEED", int, DEFAULT_SEED)))
+    parser.add_argument("--quality-eval-seed", type=int, default=_env("INFERENCE_BENCH_QUALITY_EVAL_SEED", int, 1248),
+                        help="Held-out MMLU-Pro seed for the final evaluation, as in run_task.sh.")
     parser.add_argument("--base-model", default=os.environ.get("INFERENCE_BENCH_BASE_MODEL", "mistralai/Mistral-7B-Instruct-v0.3"))
     parser.add_argument("--max-model-len", default=os.environ.get("INFERENCE_BENCH_MAX_MODEL_LEN", "32768"))
     parser.add_argument("--host", default="127.0.0.1")

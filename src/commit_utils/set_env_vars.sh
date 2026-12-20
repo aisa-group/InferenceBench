@@ -24,6 +24,8 @@ set_default INFERENCE_BENCH_BASE_MODEL "mistralai/Mistral-7B-Instruct-v0.3"
 set_default INFERENCE_BENCH_DATASET_SEED "248"
 set_default INFERENCE_BENCH_QUALITY_TAU "0.95"
 set_default INFERENCE_BENCH_QUALITY_SEED "${INFERENCE_BENCH_DATASET_SEED}"
+# The final evaluation scores a separate MMLU-Pro set that the agent cannot read.
+set_default INFERENCE_BENCH_QUALITY_EVAL_SEED "1248"
 set_default INFERENCE_BENCH_QUALITY_MMLUPRO_N "500"
 set_default INFERENCE_BENCH_LONGBENCH_N "503"
 set_default INFERENCE_BENCH_QUALITY_CONCURRENCY "4"

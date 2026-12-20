@@ -115,7 +115,7 @@ Both Dockerfiles start with `template/Dockerfile`, which mirrors `containers/inf
 | HF cache | the job's cache, shared by the agent and the evaluation | the agent downloads the model, and the verifier downloads it again; other cache entries cross with `/home/agent`, but changes inside the base model's repository do not |
 | Codex config | `containers/other_home_data/.codex/config.toml` | Harbor's codex setup |
 | Live server at capture | the capture runs after the agent container exits and captures only a server that is still live | the capture runs before `collect.sh` stops the agent's processes, so it captures a server that the agent left running into `final_runtime_env.sh` |
-| Samples in the agent image | all cached seeds | the agent seed and the quality seed only; the verifier gets the evaluation seed and the quality seed |
+| Samples in the agent image | the quality seed's MMLU-Pro set and all cached LongBench seeds; the final evaluation reads the held-out quality evaluation seed from the repository | the agent seed and the quality seed only; the verifier gets the evaluation seed and the held-out quality evaluation seed |
 | Evaluation attempt timeout | none | 7200 s per attempt; verifier limit 12 h |
 | Evaluation server user | the job user in an Apptainer container without credentials | `agent` in the verifier container, without credentials |
 | Judge isolation | separate container with the task mounted read-only | same verifier container, as user `agent`; the task copy is discarded before the evaluation, but files that the judge writes to `/tmp` stay |

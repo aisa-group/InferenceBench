@@ -247,6 +247,8 @@ def main() -> None:
     parser.add_argument("--max-model-len", type=str, default=os.environ.get("INFERENCE_BENCH_MAX_MODEL_LEN", "32768"))
     parser.add_argument("--dataset-seed", type=int, default=int(os.environ.get("INFERENCE_BENCH_DATASET_SEED", DEFAULT_SEED)))
     parser.add_argument("--quality-seed", type=int, default=int(os.environ.get("INFERENCE_BENCH_QUALITY_SEED", os.environ.get("INFERENCE_BENCH_DATASET_SEED", DEFAULT_SEED))))
+    parser.add_argument("--quality-eval-seed", type=int, default=int(os.environ.get("INFERENCE_BENCH_QUALITY_EVAL_SEED", "1248")),
+                        help="Seed of the held-out MMLU-Pro set that only the final evaluation reads.")
     parser.add_argument("--mmlupro-n", type=int, default=int(os.environ.get("INFERENCE_BENCH_QUALITY_MMLUPRO_N", "500")))
     parser.add_argument("--quality-concurrency", type=int, default=int(os.environ.get("INFERENCE_BENCH_QUALITY_CONCURRENCY", "4")))
     parser.add_argument("--scenarios", type=str, nargs="*", default=[
@@ -265,6 +267,10 @@ def main() -> None:
     parser.add_argument("--quality-registry-suffix", type=str, default="")
     parser.add_argument("--runtime-cache-dir", type=str, default=os.environ.get("INFERENCE_BENCH_RUNTIME_CACHE_DIR", ""))
     args = parser.parse_args()
+    if args.quality_eval_seed == args.quality_seed:
+        parser.error("--quality-eval-seed must differ from --quality-seed")
+    if os.environ.get("INFERENCE_BENCH_QUALITY_MMLUPRO_SAMPLES_FILE", "").strip():
+        parser.error("INFERENCE_BENCH_QUALITY_MMLUPRO_SAMPLES_FILE would put both quality seeds in one file; unset it")
     if not args.skip_speed and "tgi" in args.backends:
         parser.error("TGI cannot ignore EOS, so TGI speed baselines are unsupported. Use --skip-speed.")
 
@@ -276,12 +282,12 @@ def main() -> None:
     server_env = _build_runtime_cache_env(runtime_cache_dir)
     _install_python_shims(server_env)
 
+    quality_seeds = [args.quality_seed, args.quality_eval_seed]
     if args.cache_quality_samples:
-        _run([
-            sys.executable, "-m", "src.eval.inference.cache_samples",
-            "--seed", str(args.quality_seed),
-            "--mmlupro-n", str(args.mmlupro_n),
-        ], env=server_env)
+        cache_cmd = [sys.executable, "-m", "src.eval.inference.cache_samples", "--mmlupro-n", str(args.mmlupro_n)]
+        _run([*cache_cmd, "--seed", str(args.quality_seed)], env=server_env)
+        agent_samples = baselines / "samples" / "mmlu_pro" / f"{args.quality_seed}_{args.mmlupro_n}" / "samples.jsonl"
+        _run([*cache_cmd, "--seed", str(args.quality_eval_seed), "--mmlupro-exclude", str(agent_samples)], env=server_env)
 
     for backend in args.backends:
         port = args.port or _free_port()
@@ -321,7 +327,7 @@ def main() -> None:
                         precompute_cmd += ["--concurrency-override", "1"]
                     _run(precompute_cmd, env=server_env)
 
-            if not args.skip_quality:
+            for quality_seed in [] if args.skip_quality else quality_seeds:
                 name_parts = [model_safe, args.quality_registry_suffix, "" if backend == "vllm" else backend]
                 _run([
                     sys.executable, "-m", "src.eval.inference.precompute_quality_baseline",
@@ -330,7 +336,7 @@ def main() -> None:
                     "--backend", backend,
                     "--registry", str(baselines / "quality" / ("_".join(p for p in name_parts if p) + ".json")),
                     "--out-root", str(baselines / "quality" / backend / model_safe),
-                    "--seed", str(args.quality_seed),
+                    "--seed", str(quality_seed),
                     "--mmlupro-n", str(args.mmlupro_n),
                     "--concurrency", "1" if backend == "torch" else str(args.quality_concurrency),
                 ], env=server_env)

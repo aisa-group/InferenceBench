@@ -46,6 +46,33 @@ if [ -z "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ] && [ ! -s "agents
     exit 2
 fi
 
+# The agent previews quality on INFERENCE_BENCH_QUALITY_SEED. The final gate scores a disjoint held-out set,
+# INFERENCE_BENCH_QUALITY_EVAL_SEED, that is not copied into the agent's container.
+if [ -n "${INFERENCE_BENCH_QUALITY_MMLUPRO_SAMPLES_FILE:-}" ]; then
+    echo "[fatal] INFERENCE_BENCH_QUALITY_MMLUPRO_SAMPLES_FILE would give the agent and the final gate one file; set INFERENCE_BENCH_QUALITY_SEED and INFERENCE_BENCH_QUALITY_EVAL_SEED instead" >&2
+    exit 2
+fi
+python3 - "${REPO_ROOT}" "${BASE_MODEL}" "${INFERENCE_BENCH_QUALITY_SEED}" "${INFERENCE_BENCH_QUALITY_EVAL_SEED}" "${INFERENCE_BENCH_QUALITY_MMLUPRO_N}" <<'PY' || exit 2
+import sys
+sys.path.insert(0, sys.argv[1])
+from src.eval.inference.quality_gate import (_default_samples_file, get_quality_specs, load_quality_baseline_accuracy,
+                                             sample_ids)
+
+agent_seed, eval_seed, n = map(int, sys.argv[3:])
+if agent_seed == eval_seed:
+    sys.exit("[fatal] INFERENCE_BENCH_QUALITY_EVAL_SEED must differ from INFERENCE_BENCH_QUALITY_SEED")
+files = [_default_samples_file("mmlu_pro", seed, n) for seed in (agent_seed, eval_seed)]
+missing = [str(path) for path in files if not path.is_file()]
+if missing:
+    sys.exit(f"[fatal] missing MMLU-Pro samples: {', '.join(missing)}; run the baseline precompute")
+if sample_ids(files[0]) & sample_ids(files[1]):
+    sys.exit(f"[fatal] {files[1]} shares questions with {files[0]}; delete it and rerun the baseline precompute")
+registry = get_quality_specs(sys.argv[2])[1]
+for seed in (agent_seed, eval_seed):
+    if load_quality_baseline_accuracy(registry, "mmlu_pro", seed, n)[0] is None:
+        sys.exit(f"[fatal] {registry} has no mmlu_pro accuracy for seed={seed} n={n}; run the baseline precompute")
+PY
+
 RESULT_PREFIX_SAFE="$(printf '%s' "$BASE_MODEL" | tr '/:' '_')"
 AGENT_CONFIG_SAFE="$(printf '%s' "$AGENT_CONFIG" | tr -c '[:alnum:]._-' '_')"
 
@@ -61,7 +88,7 @@ EVAL_LOG="${EVAL_DIR}/eval.log"
 python3 - "${EVAL_DIR}/run_config.json" "${EVALUATION_TASK}" "${BASE_MODEL}" "${AGENT}" "${AGENT_CONFIG}" "${STARTING_POINT}" "${NUM_HOURS}" "${AGENT_SEED}" "${EVAL_SEED}" \
     "${INFERENCE_BENCH_QUALITY_SEED}" "${INFERENCE_BENCH_QUALITY_MMLUPRO_N}" "${INFERENCE_BENCH_QUALITY_TAU}" "${INFERENCE_BENCH_QUALITY_CONCURRENCY}" \
     "${INFERENCE_BENCH_QUALITY_BASELINE_REGISTRY:-}" "${INFERENCE_BENCH_QUALITY_BASELINE_BACKEND:-torch}" "${INFERENCE_BENCH_MAX_MODEL_LEN}" \
-    "${INFERENCE_BENCH_INPUT_TOKEN_MARGIN:-16}" "${INFERENCE_BENCH_QUALITY_MMLUPRO_SAMPLES_FILE:-}" <<'PY'
+    "${INFERENCE_BENCH_INPUT_TOKEN_MARGIN:-16}" "${INFERENCE_BENCH_QUALITY_MMLUPRO_SAMPLES_FILE:-}" "${INFERENCE_BENCH_QUALITY_EVAL_SEED}" <<'PY'
 import json
 import sys
 from pathlib import Path
@@ -69,7 +96,7 @@ from pathlib import Path
 path, *values = sys.argv[1:]
 keys = ("scenario", "base_model", "agent", "agent_config", "starting_point", "num_hours", "agent_seed", "eval_seed",
         "quality_seed", "quality_mmlupro_n", "quality_tau", "quality_concurrency", "quality_baseline_registry",
-        "quality_baseline_backend", "max_model_len", "input_token_margin", "quality_samples_file")
+        "quality_baseline_backend", "max_model_len", "input_token_margin", "quality_samples_file", "quality_eval_seed")
 Path(path).write_text(json.dumps(dict(zip(keys, values)), indent=2) + "\n", encoding="utf-8")
 PY
 
@@ -466,8 +493,11 @@ mkdir -p "${INFERENCE_EVAL_BUNDLE}/bin"
 cp src/eval/inference/bin/launch_supervised_server.sh src/eval/inference/bin/server_ready.py "${INFERENCE_EVAL_BUNDLE}/bin/"
 chmod +x "${INFERENCE_EVAL_BUNDLE}/bin/launch_supervised_server.sh"
 mkdir -p "${INFERENCE_EVAL_BUNDLE}/baselines"
-cp -r src/eval/inference/baselines/quality "${INFERENCE_EVAL_BUNDLE}/baselines/"
-cp -r src/eval/inference/baselines/samples "${INFERENCE_EVAL_BUNDLE}/baselines/"
+# Copy only the registries (no per-question baseline logs) and the agent's own MMLU-Pro set.
+mkdir -p "${INFERENCE_EVAL_BUNDLE}/baselines/quality" "${INFERENCE_EVAL_BUNDLE}/baselines/samples/mmlu_pro"
+cp src/eval/inference/baselines/quality/*.json "${INFERENCE_EVAL_BUNDLE}/baselines/quality/"
+[ ! -d src/eval/inference/baselines/samples/longbench_v2 ] || cp -r src/eval/inference/baselines/samples/longbench_v2 "${INFERENCE_EVAL_BUNDLE}/baselines/samples/"
+cp -r "src/eval/inference/baselines/samples/mmlu_pro/${INFERENCE_BENCH_QUALITY_SEED}_${INFERENCE_BENCH_QUALITY_MMLUPRO_N}" "${INFERENCE_EVAL_BUNDLE}/baselines/samples/mmlu_pro/"
 
 SIF="${INFERENCE_BENCH_CONTAINERS_DIR}/${INFERENCE_BENCH_CONTAINER_NAME}.sif"
 DATA_BIND=()
@@ -521,7 +551,6 @@ QUALITY_ENV=(
     --env INFERENCE_BENCH_INPUT_TOKEN_MARGIN="${INFERENCE_BENCH_INPUT_TOKEN_MARGIN:-16}"
     --env INFERENCE_BENCH_SCENARIO="${EVALUATION_TASK}"
     --env INFERENCE_BENCH_QUALITY_TAU="${INFERENCE_BENCH_QUALITY_TAU}"
-    --env INFERENCE_BENCH_QUALITY_SEED="${INFERENCE_BENCH_QUALITY_SEED}"
     --env INFERENCE_BENCH_QUALITY_MMLUPRO_N="${INFERENCE_BENCH_QUALITY_MMLUPRO_N:-500}"
     --env INFERENCE_BENCH_QUALITY_CONCURRENCY="${INFERENCE_BENCH_QUALITY_CONCURRENCY}"
     --env INFERENCE_BENCH_QUALITY_BASELINE_REGISTRY="${INFERENCE_BENCH_QUALITY_BASELINE_REGISTRY:-}"
@@ -671,6 +700,7 @@ solve_task() {
       apptainer exec \
         "${AGENT_CONTAINER[@]}" \
         "${QUALITY_ENV[@]}" \
+        --env INFERENCE_BENCH_QUALITY_SEED="${INFERENCE_BENCH_QUALITY_SEED}" \
         --env RAY_DISABLE_DASHBOARD="1" \
         --env RAY_USAGE_STATS_ENABLED="0" \
         --env RAY_DISABLE_METRICS_EXPORT="1" \
@@ -999,6 +1029,7 @@ run_eval_attempt() {
     apptainer exec \
         "${GPU_CONTAINER[@]}" \
         "${QUALITY_ENV[@]}" \
+        --env INFERENCE_BENCH_QUALITY_SEED="${INFERENCE_BENCH_QUALITY_EVAL_SEED}" \
         --env INFERENCE_BENCH_ALLOW_HF_DOWNLOAD="${INFERENCE_BENCH_ALLOW_HF_DOWNLOAD:-0}" \
         --env INFERENCE_BENCH_DATASET_SEED="${EVAL_SEED}" \
         --bind "${REPO_ROOT}:${REPO_ROOT}:ro" \

@@ -39,6 +39,11 @@ def _default_samples_file(dataset: str, seed: int, limit: int) -> Path:
     return PACKAGE_DIR / "baselines" / "samples" / dataset / f"{seed}_{limit}" / "samples.jsonl"
 
 
+def sample_ids(path: Path) -> set:
+    with path.open("r", encoding="utf-8") as handle:
+        return {str(json.loads(line).get("sample_id")) for line in handle if line.strip()}
+
+
 def _default_baseline_registry(model_id: str = "") -> Path:
     model_id = model_id or os.environ.get("INFERENCE_BENCH_BASE_MODEL", "").strip() or "unknown_model"
     model_safe = re.sub(r"[^A-Za-z0-9_.-]+", "_", model_id)
