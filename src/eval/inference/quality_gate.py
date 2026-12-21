@@ -7,6 +7,7 @@ import os
 import re
 import string
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import islice
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -140,6 +141,16 @@ def compute_quality_gate(run_results: Dict[str, Any], tau: float, baseline: Dict
         if _valid_accuracy(obs_acc) and _valid_accuracy(base_acc) and base_acc > 0:
             ratio = float(obs_acc) / float(base_acc)
             passed = ratio >= tau
+            # Cancel the common sample count before division. For example,
+            # (209 / 400) / (220 / 400) rounds below the inclusive 0.95 gate.
+            n = observed.get("evaluated_count")
+            ref = baseline[name]["ref"]
+            ref_n = ref.get("n") if isinstance(ref, dict) else None
+            if type(n) is int and n > 0 and n == observed.get("n") and str(n) == str(ref_n):
+                hits, reference = round(obs_acc * n), round(base_acc * n)
+                if reference > 0 and hits / n == obs_acc and reference / n == base_acc:
+                    ratio = hits / reference
+                    passed = Fraction(hits, reference) >= Fraction(str(tau))
         else:
             note = "missing observed or baseline accuracy"
         if not observed["complete"]:
